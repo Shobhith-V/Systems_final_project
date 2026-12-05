@@ -1,78 +1,4 @@
-"""
-Train the forecasting models on time-ordered folds and save their held-out
-predictions.
 
-Main models (scored in fig 1):
-
-  persistence        Baseline: the level at t+h is the level now. No training.
-
-  persistence_trend  Rule-based baseline: level now + damp * (recent rate of
-                     change) * h. The window and the damping are chosen for
-                     each horizon on the validation year (see tune.py).
-
-  linear             Linear regression on the same inputs as gbm_A. Missing
-                     inputs are filled with the median of that fold's training
-                     rows, and each input gets an extra "was missing" column.
-                     This way it predicts every hour and is scored on the same
-                     hours as the other models.
-
-  gbm_A              GBM on Point history + upstream gauges + observed rain +
-                     season + gap flags.
-
-  gbm_AR_mono        Physics-informed version of gbm_A:
-                       - the fitted routing model's forecast (physics.py) is
-                         added as one more input
-                       - monotonic constraints: the forecast is only allowed to
-                         go up when upstream levels, upstream rises, rain totals
-                         or the routing forecast go up
-
-Ablations (scored separately, fig 3):
-
-  gbm_A_eliz         gbm_A + Elizabeth's level changes
-
-GBMs: there is one HistGradientBoostingRegressor per horizon, and they all use
-the same hyperparameters. These are chosen on the validation year by tune.py;
-if tune.py has not been run, DEFAULT_GBM is used instead. Each GBM predicts the
-change dy = level(t+h) - level(t), not the level itself.
-
-Folds (SPLIT):
-
-  walk_forward (default)
-      Expanding window by water year.
-        - WY2016-2017 are only ever used for training.
-        - WY2018 is the validation year. It is used for tuning and is never
-          tested.
-        - WY2019-2026 are tested one at a time. Each one is trained on all
-          EARLIER water years.
-      Training rows whose target time falls inside the test year are dropped
-      (this leaves a horizon-sized gap before the test year).
-
-  loyo
-      Leave-one-water-year-out: test each year and train on all the others.
-      This also drops training rows whose target falls in the test year.
-
-The routing model is refitted in every fold, using only that fold's training
-hours. Hours outside the test years get no prediction (NaN).
-
-Physical-consistency check: every model also makes a second forecast where all
-upstream gauges are PERTURB_FT higher at the issue time (both their levels and
-their recent rises). A physically consistent model should never lower its
-forecast when this happens.
-
-Usage (from the repository root, after running systems_final_project.features
-and systems_final_project.tune):
-
-    uv run python -m systems_final_project.models [--run NAME ...] [--split loyo] [--force]
-
-For each model this writes:
-  - results/predictions/<name>.parquet with the hourly held-out forecasts
-    (pred_6h, pred_12h, pred_24h, and pert_* for the perturbed forecasts)
-  - results/predictions/<name>.json recording the split and the test years
-
-An existing model's predictions are kept only if they are newer than the
-feature table and the tuning file, and were made with the same split.
-Otherwise (or if --force is given) the model is retrained.
-"""
 
 import argparse
 import json
@@ -172,10 +98,6 @@ def fold_years(f, split=SPLIT):
 
 
 def train_mask(issue_wy, target_wy, test_wy, split=SPLIT):
-    """Return True/False for each row: True if the row can be used for training.
-
-    A row is never used for training if its target time falls in the test year.
-    """
     if split == "loyo":
         # Use every other year.
         issue_not_in_test = issue_wy != test_wy
@@ -187,13 +109,7 @@ def train_mask(issue_wy, target_wy, test_wy, split=SPLIT):
     target_before_test = target_wy < test_wy
     return issue_before_test & target_before_test
 
-
-# ---------------------------------------------------------------------------
-# Settings
-# ---------------------------------------------------------------------------
-
 def load_tuning():
-    """Return the settings chosen by tune.py, or empty settings if it hasn't run."""
     if TUNING_FILE.exists():
         text = TUNING_FILE.read_text()
         return json.loads(text)
@@ -201,7 +117,6 @@ def load_tuning():
 
 
 def gbm_params(tuning=None):
-    """Return the GBM settings: the defaults, overwritten by any tuned values."""
     if not tuning:
         tuning = load_tuning()
 
@@ -212,7 +127,7 @@ def gbm_params(tuning=None):
 
 
 def trend_settings(h, tuning=None):
-    """Return the trend baseline settings for horizon h (tuned if available)."""
+
     if not tuning:
         tuning = load_tuning()
 
@@ -224,12 +139,7 @@ def trend_settings(h, tuning=None):
 
 
 def trend_forecast(point, h, window_h, damp):
-    """Forecast = level now + damp * (rate of change) * h.
-
-    The rate of change is the change over the last window_h hours, divided by
-    window_h. If the reading from window_h hours ago is missing, the rate is
-    treated as 0, so the forecast falls back to persistence.
-    """
+  
     level_before = point.shift(window_h)
     rate = (point - level_before) / window_h
     rate = rate.fillna(0.0)
@@ -237,12 +147,7 @@ def trend_forecast(point, h, window_h, damp):
 
 
 def make_estimator(name, gbm_settings):
-    """Return a new, untrained model.
 
-    Everything the model learns (including the medians used to fill in missing
-    values and the scaling for the linear model) comes only from the training
-    rows of one fold.
-    """
     if name == "linear":
         # Replace missing inputs with the training median (and add a
         # "was missing" column for each input).
@@ -257,23 +162,14 @@ def make_estimator(name, gbm_settings):
 
 
 def features_for(meta, name="gbm_A"):
-    """Return the list of input columns for one model, in order."""
     columns = []
     for group in MODEL_INPUTS[name]:
         for column in meta["feature_groups"][group]:
             columns.append(column)
     return columns
 
-
-# ---------------------------------------------------------------------------
-# Physics
-# ---------------------------------------------------------------------------
-
 def _rises_with_upstream(column):
-    """Return True if this column is an upstream level or a recent upstream rise.
 
-    More of either means more water is coming, so the forecast should go up.
-    """
     # Current upstream levels.
     if column in UPSTREAM_LEVELS:
         return True
@@ -288,13 +184,7 @@ def _rises_with_upstream(column):
 
 
 def monotonic_constraints(feats):
-    """Return the monotonic constraints for the GBM.
-
-    A value of +1 means the forecast is only allowed to go up as this input
-    goes up. This applies to upstream levels and rises, rain totals, and the
-    routing forecast "phys". Point's own history, the season and the flags are
-    left unconstrained (they are simply not listed).
-    """
+  
     constraints = {}
     for column in feats:
         if _rises_with_upstream(column):
@@ -307,7 +197,6 @@ def monotonic_constraints(feats):
 
 
 def perturb_upstream(X, delta):
-    """Return a copy of X where every upstream gauge is delta ft higher."""
     X_perturbed = X.copy()
     for column in X.columns:
         if _rises_with_upstream(column):
@@ -316,10 +205,7 @@ def perturb_upstream(X, delta):
 
 
 def routing_designs(f, horizons):
-    """Build the routing model's inputs from the raw upstream levels.
-
-    Only readings at or before the issue time t are used.
-    """
+  
     all_levels = load_hourly(CLEAN_HOURLY)
     levels = all_levels[list(ROUTED_GAUGES)]
     levels = levels.reindex(f.index)
@@ -331,11 +217,7 @@ def routing_designs(f, horizons):
 
 
 def routing_fit(f, designs, train):
-    """Fit the routing model on the training hours.
-
-    Returns the fitted model and its predicted change for every hour, as a
-    dictionary {horizon: Series}.
-    """
+ 
     targets = {}
     for h in designs:
         targets[h] = f[f"y_{h}h"]
@@ -347,10 +229,7 @@ def routing_fit(f, designs, train):
 
 
 def routing_by_fold(f, horizons, split=SPLIT):
-    """Fit one routing model per fold.
 
-    Returns {test water year: (fitted routing model, {horizon: predicted change})}.
-    """
     designs = routing_designs(f, horizons)
 
     issue_wy = f["water_year"]
@@ -366,21 +245,8 @@ def routing_by_fold(f, horizons, split=SPLIT):
     return routing
 
 
-# ---------------------------------------------------------------------------
-# Training
-# ---------------------------------------------------------------------------
-
 def held_out(f, h, fit_predict, split=SPLIT):
-    """Make held-out forecasts for horizon h, one test year at a time.
 
-    fit_predict(train, test, target, wy) must train a model on the training
-    rows and return two arrays for the test rows: the predicted change, and
-    the predicted change with upstream raised.
-
-    Returns two Series indexed by issue time t: the predicted level at t+h,
-    and the perturbed predicted level at t+h. Both are NaN outside the test
-    years.
-    """
     target = f"dy_{h}h"
 
     pred = pd.Series(np.nan, index=f.index)
@@ -406,10 +272,6 @@ def held_out(f, h, fit_predict, split=SPLIT):
 
 
 def run_persistence(f, horizons, in_test):
-    """Persistence: the forecast is just the current level.
-
-    It ignores upstream, so the perturbed forecast is the same.
-    """
     out = {}
     for h in horizons:
         out[f"pred_{h}h"] = f["point"].where(in_test)
@@ -418,7 +280,6 @@ def run_persistence(f, horizons, in_test):
 
 
 def run_trend(f, horizons, in_test, tuning):
-    """Trend baseline. It ignores upstream, so the perturbed forecast is the same."""
     out = {}
     for h in horizons:
         settings = trend_settings(h, tuning)
@@ -430,7 +291,6 @@ def run_trend(f, horizons, in_test, tuning):
 
 
 def run_trained_model(f, meta, name, split, tuning):
-    """Linear model or one of the GBMs, trained separately for each fold."""
     horizons = meta["horizons"]
     feats = features_for(meta, name)
     uses_physics = name == "gbm_AR_mono"
@@ -481,10 +341,6 @@ def run_trained_model(f, meta, name, split, tuning):
 
 
 def run(f, meta, name, split=SPLIT):
-    """Make held-out forecasts for one model.
-
-    Returns a dictionary like {"pred_6h": ..., "pert_6h": ..., ...}.
-    """
     horizons = meta["horizons"]
     test_years = fold_years(f, split)
     in_test = f["water_year"].isin(test_years)
@@ -499,27 +355,18 @@ def run(f, meta, name, split=SPLIT):
     assert name in MODEL_INPUTS, f"unknown model {name}; choose from {ALL_MODELS}"
     return run_trained_model(f, meta, name, split, tuning)
 
-
-# ---------------------------------------------------------------------------
 # Saving and loading
-# ---------------------------------------------------------------------------
+
 
 def save(name, cols, split, test_years):
-    """Save a model's forecasts and a small file saying how they were made."""
     OUT.mkdir(parents=True, exist_ok=True)
-
     table = pd.DataFrame(cols)
     table.to_parquet(OUT / f"{name}.parquet")
-
     info = {"split": split, "test_years": test_years}
     (OUT / f"{name}.json").write_text(json.dumps(info))
 
 
 def load(name, horizons, kind="pred"):
-    """Load a model's saved forecasts as {horizon: level at t+h}.
-
-    Use kind="pert" to get the perturbed forecasts instead.
-    """
     table = pd.read_parquet(OUT / f"{name}.parquet")
 
     forecasts = {}
@@ -529,7 +376,6 @@ def load(name, horizons, kind="pred"):
 
 
 def split_info(name):
-    """Return {"split": ..., "test_years": [...]} for a saved model."""
     path = OUT / f"{name}.json"
     if not path.exists():
         raise FileNotFoundError(f"{path} missing: rerun `python -m systems_final_project.models --force`")
@@ -537,11 +383,6 @@ def split_info(name):
 
 
 def is_current(name, split):
-    """Check whether a model's saved predictions can be reused.
-
-    They can if they exist, are newer than the feature table and the tuning
-    file, and were made with the same split.
-    """
     pred_path = OUT / f"{name}.parquet"
     info_path = OUT / f"{name}.json"
 

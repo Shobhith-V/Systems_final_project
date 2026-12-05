@@ -1,27 +1,3 @@
-"""Fitted routing model of the Point's water level (physics-informed component).
-
-Adapted from the RoutingModel in the sibling project's model/physics.py.
-
-Two pieces of river physics are built into the model's structure:
-
-1. Routing (flood-wave travel). A rise at an upstream gauge reaches the Point after a
-   travel delay and spread out in time. The Point's change over a horizon H is a sum of
-   past changes at each upstream gauge g weighted by a response kernel k[g, u]
-   (u = hours of delay, 1..MAX_LAG_H):
-
-       h_P(t+H) - h_P(t) = sum_g sum_u k[g, u] * (h_g(min(t, t+H-u)) - h_g(t-u))
-
-   Upstream readings after the issue time t are unknown, so they are held at their
-   value at t. The kernels are shared by every horizon, constrained to be non-negative
-   (more water upstream can never lower the Point) and smooth (a diffusing wave spreads
-   out; it does not arrive in jagged pulses).
-
-2. Storage / recession. Between rises the Point drains back toward the Emsworth Dam
-   pool: a linear-reservoir term -r_H * (h_P(t) - centre) + offset_H, with r_H >= 0.
-
-The fit is a bound-constrained least-squares problem solved on accumulated normal
-equations over the training hours only, so it takes seconds per fold.
-"""
 
 import numpy as np
 import pandas as pd
@@ -43,8 +19,6 @@ def _earlier(a: np.ndarray, n: int) -> np.ndarray:
 
 
 def routing_design(levels: pd.DataFrame, h: int) -> np.ndarray:
-    """Columns (gauge, u): h_g(min(t, t+h-u)) - h_g(t-u) for u = 1..MAX_LAG_H.
-    Uses only readings at or before the issue time t."""
     cols = []
     for g in ROUTED_GAUGES:
         s = levels[g].to_numpy(dtype=float)
@@ -55,7 +29,6 @@ def routing_design(levels: pd.DataFrame, h: int) -> np.ndarray:
 
 
 class RoutingModel:
-    """Non-negative, smooth upstream response kernels + recession toward the pool."""
 
     def fit(self, designs: dict[int, np.ndarray], point: pd.Series, targets: dict[int, pd.Series],
             train: np.ndarray) -> "RoutingModel":
@@ -95,19 +68,15 @@ class RoutingModel:
         return self
 
     def predict_change(self, designs: dict[int, np.ndarray], point: pd.Series) -> dict[int, pd.Series]:
-        """Predicted h_P(t+H) - h_P(t). A missing upstream reading contributes no change;
-        a missing Point reading gives NaN."""
         now = point.to_numpy(dtype=float)
         return {h: pd.Series(np.nan_to_num(designs[h], nan=0.0) @ self.k.ravel()
                              - self.recession[h] * (now - self.centre) + self.offset[h], index=point.index)
                 for h in self.horizons}
 
     def step_gain(self, h: int) -> float:
-        """Rise at the Point within h hours per 1 ft rise now at every upstream gauge."""
         return float(self.k[:, :min(h, MAX_LAG_H)].sum())
 
     def summary(self) -> pd.DataFrame:
-        """Per gauge: hour of peak response, response-weighted mean travel time, total gain."""
         lags = np.arange(1, MAX_LAG_H + 1)
         rows = []
         for g, k in zip(ROUTED_GAUGES, self.k):
@@ -117,6 +86,5 @@ class RoutingModel:
         return pd.DataFrame(rows)
 
     def pool_level(self, h: int) -> float:
-        """Level the recession drains toward: centre + offset / recession."""
         r = self.recession[h]
         return self.centre + self.offset[h] / r if r > 0 else np.nan

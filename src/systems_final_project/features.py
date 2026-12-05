@@ -1,53 +1,3 @@
-"""
-Build the model feature table from data/clean/hourly.parquet.
-
-Each row is one forecast issue time t (hourly, UTC). Every feature only uses
-information that is available at time t. The targets are the Point level at
-t+6, t+12 and t+24 hours.
-
-Feature groups (these are listed in feature_groups.json):
-
-  point          Point's own level now, 6 h ago and 24 h ago, its recent
-                 change, and its maximum over the last 24 h.
-
-  upstream       Natrona, Kittanning, Sutersville: level now, 6 h ago and
-                 12 h ago, plus recent changes.
-                 Braddock: changes only, because the Dam 3 removal shifted its
-                 level (Jul 2024).
-
-  upstream_eliz  Elizabeth: changes only (same Dam 3 reason; the gauge has
-                 also been offline since Jun 2026). Only used in the ablation,
-                 not in the main models.
-
-  rain_obs       Observed rain totals over the past 6/24/48/72 h, for each
-                 location and for the basin mean.
-
-  season         Day of the year, as sin and cos.
-
-  flags          Flags marking hours where a short gap was filled.
-
-  info           post_dam3. Kept for analysis but NOT used as a model input:
-                 there has been no high water at any gauge since Jul 2024
-                 (including Allegheny gauges the dam can't affect), so the
-                 flag would teach the model "post-dam = low water".
-
-Targets, for each horizon h:
-  y_{h}h     Point level at t+h (ft)
-  dy_{h}h    y_{h}h - point(t). This change is what the models are trained
-             to predict.
-
-There is also a water_year column (the water year of the issue time t), which
-is used to split the data into training and test sets.
-
-Run from the repository root:
-    uv run python -m systems_final_project.features [--flood-ft 18]
-
-Other modules read the result with load_features().
-
-Outputs:
-    data/features/features.parquet
-    data/features/feature_groups.json   (flood_ft, horizons, feature_groups, targets)
-"""
 
 import argparse
 import json
@@ -82,10 +32,7 @@ GROUPS = ("point", "upstream", "upstream_eliz", "rain_obs", "season", "flags", "
 
 
 def load_features(features_dir=FEATURES_DIR):
-    """Load the feature table and its metadata.
 
-    The metadata contains flood_ft, horizons, feature_groups and targets.
-    """
     meta_text = (features_dir / "feature_groups.json").read_text()
     meta = json.loads(meta_text)
 
@@ -94,11 +41,7 @@ def load_features(features_dir=FEATURES_DIR):
 
 
 def load_hourly(path):
-    """Load the cleaned hourly data and check it has no missing hours.
 
-    This matters because the features use shift(n) to look n rows back,
-    which only means "n hours back" if every hour has a row.
-    """
     df = pd.read_parquet(path)
     times = df.index
 
@@ -114,24 +57,16 @@ def load_hourly(path):
 
 
 def past_sum(s, hours):
-    """Total over the last `hours` hours, i.e. (t-hours, t].
-
-    The result is NaN if any hour in that window is missing.
-    """
     return s.rolling(hours, min_periods=hours).sum()
 
 
 def add_column(columns, groups, group, name, values):
-    """Add one feature column and record which group it belongs to."""
     columns[name] = values
     groups[group].append(name)
 
 
 def build(df, flood_ft):
-    """Build the feature table from the cleaned hourly data.
 
-    Returns the feature table and its metadata.
-    """
     # All the output columns, in order: {column name: values}.
     columns = {}
 

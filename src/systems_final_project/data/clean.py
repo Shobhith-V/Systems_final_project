@@ -9,17 +9,10 @@ FCST_CAP_MM = 50.0
 POINT_MIN_FT = 10
 POINT_MAX_FT = 40
 
-
-# ---------------------------------------------------------------------------
 # Gauges
-# ---------------------------------------------------------------------------
 
 def load_gauge(name):
-    """Read every water-year file for one gauge and return its raw readings.
 
-    Readings stay at their native resolution (5 or 15 minutes). If the same
-    timestamp appears more than once, only the last copy is kept.
-    """
     gauge_folder = USGS_DIR / name
     files = sorted(gauge_folder.glob("WY*.parquet"))
 
@@ -44,26 +37,13 @@ def load_gauge(name):
 
 
 def to_hourly(readings):
-    """Average the readings into one value per hour.
 
-    The value labelled 10:00 is the average of readings after 09:00 up to
-    and including 10:00. So it never uses anything recorded after 10:00.
-    """
     hourly = readings.resample("1h", label="right", closed="right").mean()
     return hourly
 
 
 def fill_short_gaps(series, max_hours=MAX_FILL_HOURS):
-    """Fill short runs of missing values with the last known value.
 
-    A run of missing hours is filled only if it is max_hours long or less.
-    Longer runs are left missing. A run at the very start of the data has no
-    earlier value to copy, so it is also left missing.
-
-    Returns two series:
-      - the values after filling
-      - True/False for each hour, True where we filled in a value
-    """
     original_values = series.tolist()
     total_hours = len(original_values)
 
@@ -106,15 +86,11 @@ def fill_short_gaps(series, max_hours=MAX_FILL_HOURS):
     return filled_series, was_filled_series
 
 
-# ---------------------------------------------------------------------------
 # Rain
-# ---------------------------------------------------------------------------
+
 
 def load_rain(folder, column):
-    """Load one rain column for every location into a single table.
 
-    The result has one column per location, indexed by time.
-    """
     rain = pd.DataFrame()
     for location in RAIN_LOCATIONS:
         file_path = folder / f"{location}.parquet"
@@ -124,9 +100,8 @@ def load_rain(folder, column):
     return rain
 
 
-# ---------------------------------------------------------------------------
+
 # Build the table
-# ---------------------------------------------------------------------------
 
 def build():
     # Steps 1 and 2: load each gauge and turn it into hourly values.
@@ -194,12 +169,8 @@ def build():
     return hourly
 
 
-# ---------------------------------------------------------------------------
-# Checks
-# ---------------------------------------------------------------------------
-
 def check(hourly):
-    """Basic sanity checks before saving."""
+
     times = hourly.index
 
     # Every hour should appear once.
@@ -222,11 +193,6 @@ def check(hourly):
     point_levels = hourly["point"].dropna()
     all_in_range = point_levels.between(POINT_MIN_FT, POINT_MAX_FT).all()
     assert all_in_range, "Point level out of plausible range"
-
-
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 def main():
     parser = argparse.ArgumentParser()

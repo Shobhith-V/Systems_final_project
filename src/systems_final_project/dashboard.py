@@ -1,12 +1,3 @@
-"""Streamlit dashboard: how well the forecasts do, replays of past events, and failures.
-
-Reads only files the pipeline writes (it never trains anything):
-  data/features/features.parquet, data/clean/hourly.parquet, results/predictions/*,
-  results/summary.csv, events.csv, false_alarms.csv, worst_errors.csv, tuning.json
-
-Run (from the repository root, after the pipeline):
-    uv run streamlit run src/systems_final_project/dashboard.py
-"""
 
 import json
 

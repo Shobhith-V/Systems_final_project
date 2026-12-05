@@ -1,70 +1,18 @@
-"""
-Evaluate the held-out forecasts and draw the result figures.
 
-This reads data/features/ and the held-out predictions in results/predictions/
-(so run models.py first), and writes:
-
-  results/figures/fig1_accuracy.png
-      Error, alarm skill, early warning and physical consistency, by horizon.
-  results/figures/fig2_april_2024.png
-      Forecasts vs observed levels during the April 2024 floods (a test year).
-  results/figures/fig3_ablation_*.png
-      Each ablation variant compared with gbm_A (e.g. + Elizabeth gauge).
-  results/summary.csv
-      The scores behind figs 1 and 3 (every model, every horizon).
-  results/events.csv, results/false_alarms.csv, results/worst_errors.csv
-      Where each model fails, with a likely cause (see failures.py).
-
-Only the test water years saved with the predictions are scored. For
-walk_forward that is WY2019-2026; the validation year WY2018 is never scored.
-
-How the scoring works (for each horizon: 6, 12 and 24 h). All models are
-scored on exactly the same hours (see eval_rows).
-
-  - Level error: RMSE and MAE on all hours, on high-water hours
-    (truth >= 18 ft), and on rising hours (truth - now >= 1 ft).
-  - Hourly alarm skill for "level >= 18 ft at t+h": precision, recall (POD)
-    and CSI.
-  - Event skill: a flood event is a run of hours with truth >= 18 ft (runs
-    less than 24 h apart are merged into one event). An event counts as
-    warned if some alarm targets a time inside it. The lead time is the event
-    onset minus the issue time of the first such alarm, so a positive lead
-    time means the warning came before the flood started.
-
-Throughout this file, a "forecast" is a dictionary
-{horizon h: predicted level at t+h}, where each value is a Series indexed by
-the issue time t.
-
-Run from the repository root:
-    uv run python -m systems_final_project.evaluation
-"""
-
-# matplotlib has to be told to draw to files (no screen) before pyplot is
-# imported. That's why the imports below come after this line; the
-# "noqa: E402" comments stop the linter from complaining about it.
 import matplotlib
 matplotlib.use("Agg")
-import matplotlib.dates as mdates  # noqa: E402
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
+import matplotlib.dates as mdates   
+import matplotlib.pyplot as plt  
+import numpy as np 
+import pandas as pd 
 
-from systems_final_project import failures, models  # noqa: E402
-from systems_final_project.data.config import CLEAN_HOURLY, FIGURES_DIR, RESULTS_DIR  # noqa: E402
-from systems_final_project.features import load_features, load_hourly  # noqa: E402
-from systems_final_project.physics import ROUTED_GAUGES, RoutingModel, routing_design  # noqa: E402
-
-
-# ---------------------------------------------------------------------------
-# Scoring
-# ---------------------------------------------------------------------------
+from systems_final_project import failures, models  
+from systems_final_project.data.config import CLEAN_HOURLY, FIGURES_DIR, RESULTS_DIR  
+from systems_final_project.features import load_features, load_hourly  
+from systems_final_project.physics import ROUTED_GAUGES, RoutingModel, routing_design  
 
 def eval_rows(f, h, years):
-    """Return the hours that are scored at horizon h.
-
-    An hour is scored if it was issued in a test year and both the current
-    level and the level h hours later are known.
-    """
+    
     in_test_year = f["water_year"].isin(years)
     has_level_now = f["point"].notna()
     has_target = f[f"y_{h}h"].notna()
@@ -74,12 +22,7 @@ def eval_rows(f, h, years):
 
 
 def flood_events(level, threshold, merge_gap_h=24):
-    """Find flood events: runs of hours where the level is at or above threshold.
 
-    If two runs are less than merge_gap_h hours apart, they are merged into
-    one event. Returns a table with one row per event and the columns
-    start, end and peak_ft.
-    """
     # Keep only the hours at or above the threshold.
     above = level.dropna()
     above = above[above >= threshold]
@@ -102,8 +45,6 @@ def flood_events(level, threshold, merge_gap_h=24):
         gap = times[i] - times[i - 1]
 
         if gap > max_gap:
-            # Too long since the last high-water hour: close this event and
-            # start a new one.
             events.append({"start": event_start, "end": event_end, "peak_ft": event_peak})
             event_start = times[i]
             event_end = times[i]
@@ -121,11 +62,7 @@ def flood_events(level, threshold, merge_gap_h=24):
 
 
 def level_scores(y, pred, now, threshold):
-    """Error scores for the predicted levels.
 
-    y is the true level, pred the predicted level and now the level at the
-    issue time.
-    """
     error = pred - y
     absolute_error = error.abs()
     squared_error = error ** 2
@@ -148,10 +85,7 @@ def level_scores(y, pred, now, threshold):
 
 
 def alarm_scores(y, pred, threshold):
-    """Hourly alarm skill for "the level will be at or above threshold".
-
-    An alarm is raised whenever the predicted level reaches the threshold.
-    """
+  
     truly_high = y >= threshold
     alarm = pred >= threshold
 
@@ -191,10 +125,6 @@ def alarm_scores(y, pred, threshold):
 
 
 def event_scores(events, pred, h, threshold):
-    """Check, for each flood event, whether it was warned and how early.
-
-    pred is indexed by the issue time t and predicts the level at t+h.
-    """
     # Issue times of all alarms, and the times those alarms are about.
     is_alarm = pred.to_numpy() >= threshold
     alarm_times = pred.index[is_alarm]
@@ -228,11 +158,6 @@ def event_scores(events, pred, h, threshold):
 
 
 def evaluate(f, preds, threshold, model, years):
-    """Score one model over the test years.
-
-    preds[h] is the predicted level at t+h, indexed by issue time t, and must
-    cover every hour in eval_rows(). Returns one summary row per horizon.
-    """
     # Flood events in the test years (the same for every horizon).
     level_in_test_years = f["point"].where(f["water_year"].isin(years))
     events = flood_events(level_in_test_years, threshold)
@@ -269,7 +194,6 @@ def evaluate(f, preds, threshold, model, years):
 
 
 def write_failures(f, preds, names, thr, years, split, horizons):
-    """Write events.csv, false_alarms.csv and worst_errors.csv for every model and horizon."""
     clean = load_hourly(CLEAN_HOURLY).reindex(f.index)
 
     level_in_test_years = f["point"].where(f["water_year"].isin(years))
@@ -300,11 +224,6 @@ def write_failures(f, preds, names, thr, years, split, horizons):
         print("saved", path)
 
 
-# ---------------------------------------------------------------------------
-# Figure settings
-# ---------------------------------------------------------------------------
-
-# Models shown in fig 1 and fig 2.
 NAMES = list(models.MAIN)
 
 # Fig 3: each set is compared with gbm_A.
@@ -388,11 +307,6 @@ def save(fig, name):
     fig.savefig(path, dpi=150)
     plt.close(fig)
     print("saved", path)
-
-
-# ---------------------------------------------------------------------------
-# Fig 1: accuracy
-# ---------------------------------------------------------------------------
 
 def split_text(split, years):
     """Short description of the split, e.g. "walk-forward, test WY2019-2026"."""
@@ -498,15 +412,10 @@ def fig_accuracy(summary, horizons, thr, split, years, names=None, filename="fig
     save(fig, filename)
 
 
-# ---------------------------------------------------------------------------
-# Fig 2: April 2024 floods
-# ---------------------------------------------------------------------------
+
 
 def fig_april_2024(f, preds, horizons, thr, start="2024-03-31", end="2024-04-18"):
-    """Plot the observed level and each model's forecast during April 2024.
-
-    Each forecast is drawn at the time it predicts (not the time it was made).
-    """
+  
     start_time = pd.Timestamp(start, tz="UTC")
     end_time = pd.Timestamp(end, tz="UTC")
     truth = f["point"][start_time:end_time]
@@ -563,10 +472,6 @@ def fig_april_2024(f, preds, horizons, thr, start="2024-03-31", end="2024-04-18"
     save(fig, "fig2_april_2024.png")
 
 
-# ---------------------------------------------------------------------------
-# Physical consistency
-# ---------------------------------------------------------------------------
-
 def consistency(name, horizons):
     """Percent of held-out hours where the forecast drops when upstream goes up.
 
@@ -591,11 +496,6 @@ def consistency(name, horizons):
         result[h] = 100 * float(dropped.mean())
 
     return result
-
-
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 def main():
     f, meta = load_features()

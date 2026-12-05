@@ -1,13 +1,3 @@
-"""Print summary statistics for all downloaded raw data.
-
-Covers, per dataset: files, disk size, rows, columns/dtypes, date range,
-sampling interval, missing values, gaps, value distribution, per-year
-completeness and medians (to spot shifts like Braddock's), and flood counts.
-
-Usage:
-    uv run python -m systems_final_project.data.inspect_data
-    uv run python -m systems_final_project.data.inspect_data > data_summary.txt
-"""
 
 from pathlib import Path
 

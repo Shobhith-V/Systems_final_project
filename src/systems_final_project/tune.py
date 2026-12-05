@@ -1,33 +1,3 @@
-"""
-Choose the model settings on the validation year (WY2018), never on a test year.
-
-How it works:
-  - Models are fitted on WY2016-2017. Only rows whose target time is also
-    before WY2018 are used.
-  - They are scored on the WY2018 hours where both the issue time AND the
-    target time are in WY2018, so no score depends on the first test year.
-  - WY2018 contains 6 of the 13 major floods, so high-water skill can
-    actually be measured there.
-
-What it chooses:
-  - GBM hyperparameters: one set, shared by every GBM and every horizon
-    (searched using gbm_A's inputs), so the different GBM variants stay
-    comparable with each other.
-  - persistence_trend: the trend window and damping, chosen separately for
-    each horizon.
-
-How settings are compared: mean absolute error on high-water hours (observed
-level >= the flood level in feature_groups.json). If two settings tie, the one
-with the lower RMSE over all hours wins.
-
-Run from the repository root, after systems_final_project.features:
-    uv run python -m systems_final_project.tune
-
-Writes:
-  - results/tuning.json (read by models.py)
-  - results/tuning_gbm.csv and results/tuning_trend.csv (every setting that
-    was tried, for the report)
-"""
 
 import json
 import time
@@ -58,7 +28,6 @@ VAL = models.VALIDATION_YEAR
 
 
 def split_rows(f, h):
-    """Return two True/False masks for horizon h: training rows and validation rows."""
     issue_wy = f["water_year"]
     target_wy = issue_wy.shift(-h)
 
@@ -80,7 +49,6 @@ def split_rows(f, h):
 
 
 def score(y, pred, thr):
-    """Return (MAE on high-water hours, RMSE on all hours)."""
     error = pred - y
     is_high_water = y >= thr
 
@@ -90,16 +58,12 @@ def score(y, pred, thr):
 
 
 def best_row(table, mae_col, rmse_col):
-    """Return the row with the lowest MAE (ties broken by the lowest RMSE)."""
     sorted_table = table.sort_values([mae_col, rmse_col], na_position="last")
     return sorted_table.iloc[0]
 
 
 def tune_gbm(f, meta, thr):
-    """Try every GBM setting in GBM_GRID and pick the best one.
 
-    Returns the chosen setting and a table with the scores of every setting.
-    """
     feats = models.features_for(meta, "gbm_A")
     horizons = meta["horizons"]
 
@@ -170,11 +134,7 @@ def tune_gbm(f, meta, thr):
 
 
 def tune_trend(f, meta, thr):
-    """Try every trend setting in TREND_GRID, separately for each horizon.
 
-    Returns the chosen settings {horizon (as text): setting} and a table with
-    the scores of every setting tried.
-    """
     all_rows = []
     chosen = {}
 
@@ -259,7 +219,6 @@ def main():
     else:
         message = message + ")"
     print(message)
-
     print("chosen trend rule per horizon:", trend)
 
     seconds = time.time() - start_time

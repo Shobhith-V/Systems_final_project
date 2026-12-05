@@ -1,25 +1,3 @@
-"""Run the whole project end to end, or any part of it.
-
-Steps, in order (each is also runnable on its own as `python -m <module>`):
-  download   data.download_usgs + data.download_rain   raw data -> data/raw/   (opt-in)
-  clean      data.clean                                 -> data/clean/hourly.parquet
-  features   features                                   -> data/features/
-  tune       tune     (settings chosen on WY2018)       -> results/tuning.json
-  models     models                                     -> results/predictions/
-  evaluate   evaluation                                 -> results/summary.csv, results/figures/
-
-Usage (from the repository root):
-    uv run python -m systems_final_project.pipeline                  # clean -> evaluate
-    uv run python -m systems_final_project.pipeline --download       # also re-download raw data
-    uv run python -m systems_final_project.pipeline --from models    # start at a later step
-    uv run python -m systems_final_project.pipeline --only evaluate  # a single step
-    uv run python -m systems_final_project.pipeline --split loyo     # leave-one-year-out instead
-
-Downloading needs USGS_API_KEY in the environment (see data/download_usgs.py).
-Models are retrained automatically when the feature table or tuning file is newer
-than their predictions, so rerunning from `clean` never evaluates stale predictions.
-"""
-
 import argparse
 import subprocess
 import sys

@@ -1,25 +1,3 @@
-"""Find where each model fails, and tag a likely cause from the data around it.
-
-Written by evaluation.py into results/ (read by the dashboard):
-  events.csv        one row per (model, horizon, event): warned early / late / missed
-  false_alarms.csv  one row per (model, horizon, alarm period) that matched no event
-  worst_errors.csv  the largest forecast errors per (model, horizon), >= 3 days apart
-
-Failure kinds
-  missed       the river reached the alarm level and no forecast targeted the event
-  late         an alarm targeted the event, but was issued only after the onset
-  false alarm  an alarm period (alarm hours less than ALARM_MERGE_H apart) whose target
-               times come no closer than EVENT_TOLERANCE_H to any event
-  large error  |forecast - observed| among the largest of that model and horizon
-
-Likely causes (simple rules on the data, labelled "likely" in the dashboard):
-  gauge offline        an upstream gauge had no reading in the 24 h before the target
-  borderline           the event peaked (or the false alarm's river reached) within
-                       BORDERLINE_FT of the alarm level: a near miss, not a blind spot
-  above training range the observed level exceeded every level in that fold's training years
-  rain not yet fallen  most of the rain of the last 48 h fell within the horizon before the
-                       onset, i.e. after the last issue time that could have warned in time
-"""
 
 import numpy as np
 import pandas as pd
@@ -35,7 +13,6 @@ EVENT_TOLERANCE_H = 6    # an alarm aimed this close to an event is early, not f
 
 # ------------------------------------------------------------------------------ context
 def offline_gauges(clean: pd.DataFrame, end: pd.Timestamp, hours: int = OFFLINE_WINDOW_H) -> list[str]:
-    """Upstream gauges with at least one missing hour in (end - hours, end]."""
     win = clean.loc[end - pd.Timedelta(hours=hours - 1): end, list(UPSTREAM)]
     return [g for g in UPSTREAM if win[g].isna().any()]
 
@@ -47,8 +24,6 @@ def training_max(level: pd.Series, water_year: pd.Series, wy: int, split: str) -
 
 
 def rain_share_within(clean: pd.DataFrame, onset: pd.Timestamp, h: int) -> float:
-    """Share of the basin-mean rain of the last RAIN_WINDOW_H hours before onset that fell
-    in the last h hours before onset. NaN if no rain."""
     rain = clean["rain_basin_mean"]
     total = rain.loc[onset - pd.Timedelta(hours=RAIN_WINDOW_H - 1): onset].sum()
     late = rain.loc[onset - pd.Timedelta(hours=h - 1): onset].sum()
@@ -61,7 +36,6 @@ def join(causes: list[str]) -> str:
 
 # ------------------------------------------------------------------------------ tables
 def event_table(events: pd.DataFrame, f, clean, thr, model, h, split) -> pd.DataFrame:
-    """events: output of evaluation.event_scores for one model and horizon."""
     rows = []
     for ev in events.itertuples():
         outcome = ("warned early" if ev.warned and ev.lead_h > 0
@@ -87,8 +61,7 @@ def event_table(events: pd.DataFrame, f, clean, thr, model, h, split) -> pd.Data
 
 
 def false_alarm_table(pred: pd.Series, events, f, clean, thr, model, h) -> pd.DataFrame:
-    """Alarm periods (issue hours with forecast >= thr, merged when < ALARM_MERGE_H apart)
-    whose target times stay more than EVENT_TOLERANCE_H away from every event."""
+
     alarm_t = pred.index[pred.to_numpy() >= thr].to_series()
     if alarm_t.empty:
         return pd.DataFrame()
@@ -114,9 +87,7 @@ def false_alarm_table(pred: pd.Series, events, f, clean, thr, model, h) -> pd.Da
     return pd.DataFrame(rows)
 
 
-def worst_errors(pred: pd.Series, f, clean, model, h, split, n: int = N_WORST,
-                 min_gap_h: int = 72) -> pd.DataFrame:
-    """The n largest |forecast - observed| at horizon h, at least min_gap_h apart."""
+def worst_errors(pred: pd.Series, f, clean, model, h, split, n: int = N_WORST,min_gap_h: int = 72):
     y = f[f"y_{h}h"]
     err = (pred - y).dropna()
     chosen = []
