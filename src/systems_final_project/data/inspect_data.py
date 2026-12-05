@@ -88,7 +88,6 @@ def load_dir(path: Path) -> tuple[pd.DataFrame, list[Path]]:
 
 
 def flood_events(df: pd.DataFrame, col: str) -> None:
-    """Count distinct episodes above FLOOD_FT (separate if >24 h apart)."""
     above = df.loc[df[col] >= FLOOD_FT, ["time", col]]
     if above.empty:
         print(f"flood (>= {FLOOD_FT} ft): 0 readings")
