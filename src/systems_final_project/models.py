@@ -39,7 +39,7 @@ MODEL_INPUTS = {
 
 REFERENCE = "persistence"
 TREND = "persistence_trend"
-MAIN = (REFERENCE, TREND, "linear", "gbm_A", "gbm_AR_mono")
+MAIN = (REFERENCE, TREND, "linear", "gbm_A")
 ABLATIONS = ("gbm_A_eliz",)
 ALL_MODELS = MAIN + ABLATIONS
 
