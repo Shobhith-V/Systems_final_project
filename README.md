@@ -22,7 +22,11 @@ uv sync
 `uv sync` creates `.venv/` with the exact package versions pinned in `uv.lock`, and installs this
 project as a package. 
 
-If uv 
+if using the zip file with all the code instead of the github repository then only the following commands are required after unzipping and cd to that directory 
+
+```Shell
+uv sync
+```
 
 ```Shell
 uv run python -m systems_final_project.pipeline
